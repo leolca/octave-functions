@@ -218,7 +218,7 @@ endfunction
 
 ## Test input validation
 %!error snr ()
-%!error snr (1, 1, 1, 1, 1)
+%!error snr (1, 1, 1, 1, 1, 1)
 %!error snr ([])
 %!error snr (1:4, 1:3)
 %!error snr (1:4, 0)
