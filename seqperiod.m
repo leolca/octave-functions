@@ -15,15 +15,17 @@
 
 ## -*- texinfo -*-
 ## @deftypefn  {Function File} {@var{p} =} seqperiod (@var{x})
-## @deftypefnx {Function File} {[@var{p}, @var{num}] =} seqperiod (@var{x})
+## @deftypefnx {Function File} {@var{p} =} seqperiod (@var{x}, @var{tol})
+## @deftypefnx {Function File} {[@var{p}, @var{num}] =} seqperiod (@dots{})
 ##
 ## Find the minimum-length repeating sequence in @var{x}.
 ##
 ## For a vector @var{x}, @var{p} is the smallest positive integer such that
-## @code{x(1:p)} repeats throughout @var{x} (allowing an incomplete
-## repetition at the end).  If @var{x} is not periodic, @var{p} equals
-## @code{length (@var{x})}.  Optional output @var{num} is
-## @code{length (@var{x}) / @var{p}}, the number of repetitions.
+## @code{x(1:p)} repeats throughout @var{x} within optional tolerance
+## @var{tol} (default 0), allowing an incomplete repetition at the end.
+## If @var{x} is not periodic, @var{p} equals @code{length (@var{x})}.
+## Optional output @var{num} is @code{length (@var{x}) / @var{p}}, the
+## number of repetitions.
 ##
 ## For a matrix or N-D array @var{x}, @code{seqperiod} operates along the
 ## first non-singleton dimension.
@@ -31,20 +33,23 @@
 ## Example:
 ## @example
 ## x = [4 0 1 6; 2 0 2 7; 4 0 1 5; 2 0 5 6];
-## [p, num] = seqperiod (x)
+## p = seqperiod (x)
 ## @result{} p = [2 1 4 3]
 ## @end example
 ##
 ## @end deftypefn
 
-function [p, num] = seqperiod (x)
+function [p, num] = seqperiod (x, tol = 0)
 
-  if (nargin != 1)
+  if (nargin < 1 || nargin > 2)
     print_usage ();
   endif
 
   if (! isnumeric (x) && ! islogical (x) && ! ischar (x))
     error ("seqperiod: X must be numeric, logical, or char");
+  endif
+  if (! isscalar (tol) || ! isreal (tol) || tol < 0)
+    error ("seqperiod: TOL must be a non-negative real scalar");
   endif
 
   if (isempty (x))
@@ -74,7 +79,12 @@ function [p, num] = seqperiod (x)
     col = xp(:, m);
     for period = 1:(N - 1)
       idx = mod (0:(N - 1), period) + 1;
-      if (isequal (col, col(idx)))
+      if (tol == 0)
+        match = isequal (col, col(idx));
+      else
+        match = all (abs (col - col(idx)) <= tol);
+      endif
+      if (match)
         p_vec(m) = period;
         break;
       endif
@@ -101,8 +111,15 @@ endfunction
 
 ## Test input validation
 %!error seqperiod ()
-%!error seqperiod (1, 2)
+%!error seqperiod (1, 2, 3)
+%!error seqperiod (1:4, -1)
 %!error seqperiod ({1, 2})
+
+%!test
+%! ## Tolerance allows noisy repetition detection.
+%! x = [1 2 1.01 1.99 1.005 2];
+%! assert (seqperiod (x), 6);
+%! assert (seqperiod (x, 0.02), 2);
 
 %!test
 %! ## MathWorks matrix example.

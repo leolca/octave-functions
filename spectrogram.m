@@ -18,7 +18,7 @@
 ## @deftypefnx {Function File} {[@var{s}, @var{w}, @var{t}] =} spectrogram (@var{x}, @var{window}, @var{noverlap}, @var{nfft})
 ## @deftypefnx {Function File} {[@var{s}, @var{f}, @var{t}] =} spectrogram (@var{x}, @var{window}, @var{noverlap}, @var{nfft}, @var{fs})
 ## @deftypefnx {Function File} {[@var{s}, @var{f}, @var{t}, @var{ps}] =} spectrogram (@dots{})
-## @deftypefnx {Function File} {[@dots{}] =} spectrogram (@dots{}, @var{axis_opt})
+## @deftypefnx {Function File} {[@dots{}] =} spectrogram (@dots{}, @var{freqrange}, @var{spectrumtype}, @var{axis_opt})
 ## @deftypefnx {Function File} {} spectrogram (@dots{})
 ##
 ## Compute the short-time Fourier transform (STFT) spectrogram of signal @var{x}.
@@ -29,8 +29,17 @@
 ## window length).  @var{nfft} is the DFT length (default
 ## @code{max (256, 2^nextpow2 (win_len))}).  @var{fs} is the sample rate in Hz.
 ##
-## Optional output @var{ps} is the one-sided (for real @var{x}) or two-sided
-## (for complex @var{x}) power spectral density estimate for each segment.
+## Optional string flags:
+## @table @asis
+## @item @var{freqrange}
+## @qcode{"onesided"} (default for real @var{x}), @qcode{"twosided"}
+## (default for complex @var{x}), or @qcode{"centered"}.
+## @item @var{spectrumtype}
+## @qcode{"psd"} (default, power spectral density) or @qcode{"power"}
+## (power spectrum).
+## @item @var{axis_opt}
+## @qcode{"xaxis"} (default) or @qcode{"yaxis"}.
+## @end table
 ##
 ## With no output arguments, the spectrogram is plotted in dB.
 ##
@@ -47,7 +56,7 @@
 
 function [s_out, f_out, t_out, ps_out] = spectrogram (x, varargin)
 
-  if (nargin < 1 || nargin > 6)
+  if (nargin < 1)
     print_usage ();
   endif
 
@@ -59,6 +68,8 @@ function [s_out, f_out, t_out, ps_out] = spectrogram (x, varargin)
   N = length (x);
 
   yaxis = false;
+  freqrange = "";
+  spectrumtype = "psd";
   num_args = {};
   for k = 1:numel (varargin)
     arg = varargin{k};
@@ -68,6 +79,10 @@ function [s_out, f_out, t_out, ps_out] = spectrogram (x, varargin)
         yaxis = true;
       elseif (strcmp (s, "xaxis"))
         yaxis = false;
+      elseif (any (strcmp (s, {"onesided", "twosided", "centered"})))
+        freqrange = s;
+      elseif (any (strcmp (s, {"psd", "power"})))
+        spectrumtype = s;
       else
         error ("spectrogram: unknown option '%s'", arg);
       endif
@@ -121,6 +136,14 @@ function [s_out, f_out, t_out, ps_out] = spectrogram (x, varargin)
     endif
   endif
 
+  if (isempty (freqrange))
+    if (isreal (x))
+      freqrange = "onesided";
+    else
+      freqrange = "twosided";
+    endif
+  endif
+
   hop = win_len - noverlap;
   if (N < win_len)
     error ("spectrogram: signal length must be at least window length");
@@ -134,32 +157,58 @@ function [s_out, f_out, t_out, ps_out] = spectrogram (x, varargin)
     S_full(:, m) = fft (seg, nfft);
   endfor
 
-  is_onesided = isreal (x);
-  if (is_onesided)
+  if (strcmp (freqrange, "onesided"))
     if (mod (nfft, 2) == 0)
       n_keep = nfft / 2 + 1;
     else
       n_keep = (nfft + 1) / 2;
     endif
     S = S_full(1:n_keep, :);
+    if (isempty (fs))
+      f_vec = 2 * pi * (0:(n_keep - 1))' / nfft;
+    else
+      f_vec = fs * (0:(n_keep - 1))' / nfft;
+    endif
+  elseif (strcmp (freqrange, "centered"))
+    S = fftshift (S_full, 1);
+    if (mod (nfft, 2) == 0)
+      bins = (-nfft / 2):(nfft / 2 - 1);
+    else
+      bins = (-(nfft - 1) / 2):((nfft - 1) / 2);
+    endif
+    if (isempty (fs))
+      f_vec = 2 * pi * bins(:) / nfft;
+    else
+      f_vec = fs * bins(:) / nfft;
+    endif
   else
-    n_keep = nfft;
     S = S_full;
+    if (isempty (fs))
+      f_vec = 2 * pi * (0:(nfft - 1))' / nfft;
+    else
+      f_vec = fs * (0:(nfft - 1))' / nfft;
+    endif
   endif
 
-  win_pow = sum (abs (win) .^ 2);
   if (isempty (fs))
-    f_vec = 2 * pi * (0:(n_keep - 1))' / nfft;
     t_vec = ((0:(n_segs - 1)) * hop + win_len / 2);
-    scale = 1 / (2 * pi * win_pow);
   else
-    f_vec = fs * (0:(n_keep - 1))' / nfft;
     t_vec = ((0:(n_segs - 1)) * hop + win_len / 2) / fs;
-    scale = 1 / (fs * win_pow);
+  endif
+
+  if (strcmp (spectrumtype, "power"))
+    scale = 1 / (sum (abs (win)) ^ 2);
+  else
+    win_pow = sum (abs (win) .^ 2);
+    if (isempty (fs))
+      scale = 1 / (2 * pi * win_pow);
+    else
+      scale = 1 / (fs * win_pow);
+    endif
   endif
 
   ps = (abs (S) .^ 2) * scale;
-  if (is_onesided)
+  if (strcmp (freqrange, "onesided"))
     if (mod (nfft, 2) == 0)
       ps(2:(end - 1), :) *= 2;
     else
@@ -217,7 +266,7 @@ endfunction
 %!error spectrogram (1:20, "invalid")
 
 %!test
-%! ## Two-tone chirp/step frequency tracking.
+%! ## Two-tone step frequency tracking.
 %! fs = 1000;
 %! t = (0:999)' / fs;
 %! x = [sin(2*pi*100*t(1:500)); sin(2*pi*300*t(501:1000))];
@@ -228,3 +277,13 @@ endfunction
 %! [~, i2] = max (ps(:, end - 1));
 %! assert (f(i1), 100, 5);
 %! assert (f(i2), 300, 5);
+
+%!test
+%! ## Centered and power spectrum options.
+%! fs = 1000;
+%! t = (0:255)' / fs;
+%! x = 2 * cos (2 * pi * 125 * t);
+%! [s, f, ~, ps] = spectrogram (x, 128, 64, 256, fs, "centered", "power");
+%! assert (size (s, 1), 256);
+%! assert (f(1), -500, 1e-12);
+%! assert (max (ps(:)), 1, 0.02);

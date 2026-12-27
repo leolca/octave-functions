@@ -26,7 +26,10 @@
 ##
 ## Optional outputs @var{oslev} and @var{osinst} return the peak overshoot
 ## amplitude and time instant for each transition.  Name-Value pairs:
-## @qcode{"StateLevels"} and @qcode{"Tolerance"}.
+## @qcode{"Region"} (@qcode{"postshoot"} or @qcode{"preshoot"}),
+## @qcode{"SeekFactor"} (default 0.5), @qcode{"PercentReferenceLevels"}
+## (default @code{[10, 50, 90]}), @qcode{"StateLevels"}, and
+## @qcode{"Tolerance"}.
 ##
 ## Example:
 ## @example
@@ -44,14 +47,17 @@ function [os, oslev, osinst] = overshoot (x, varargin)
     print_usage ();
   endif
 
-  if (! isnumeric (x) || ! isreal (x) || ! isvector (x) || isempty (x))
+  if ((! isnumeric (x) && ! islogical (x)) || ! isreal (x) || ! isvector (x) || isempty (x))
     error ("overshoot: X must be a non-empty real vector");
   endif
 
-  x = x(:);
+  x = double (x(:));
   N = length (x);
   t = (0:(N - 1))';
   levels = [];
+  region = "postshoot";
+  seek_factor = 0.5;
+  pct_refs = [10, 50, 90];
 
   idx = 1;
   if (numel (varargin) >= 1 && isnumeric (varargin{1}))
@@ -76,6 +82,22 @@ function [os, oslev, osinst] = overshoot (x, varargin)
     pname = lower (varargin{idx});
     pval = varargin{idx + 1};
     switch (pname)
+      case "region"
+        region = lower (pval);
+        if (! any (strcmp (region, {"postshoot", "preshoot", "posttransition", "pretransition"})))
+          error ("overshoot: Region must be 'postshoot' or 'preshoot'");
+        endif
+      case "seekfactor"
+        if (! isscalar (pval) || ! isreal (pval) || pval < 0 || pval > 1)
+          error ("overshoot: SeekFactor must be in [0, 1]");
+        endif
+        seek_factor = pval;
+      case "percentreferencelevels"
+        if (! isnumeric (pval) || ! isreal (pval) || numel (pval) != 3 ...
+            || any (pval < 0) || any (pval > 100) || any (diff (pval) <= 0))
+          error ("overshoot: PercentReferenceLevels must be an increasing 3-element vector in [0, 100]");
+        endif
+        pct_refs = pval(:).';
       case "statelevels"
         if (! isnumeric (pval) || numel (pval) != 2 || pval(1) >= pval(2))
           error ("overshoot: StateLevels must be [low, high] with low < high");
@@ -96,7 +118,7 @@ function [os, oslev, osinst] = overshoot (x, varargin)
   endif
 
   span = levels(2) - levels(1);
-  mid = mean (levels);
+  mid = levels(1) + (pct_refs(2) / 100) * span;
 
   xm = x - mid;
   up_m = find (xm(1:(end - 1)) < 0 & xm(2:end) >= 0);
@@ -112,19 +134,36 @@ function [os, oslev, osinst] = overshoot (x, varargin)
   osinst_val = zeros (numel (all_t), 1);
 
   for k = 1:numel (all_t)
-    t_start = all_t(k);
-    if (k < numel (all_t))
-      t_end = all_t(k + 1);
+    if (any (strcmp (region, {"preshoot", "pretransition"})))
+      if (k > 1)
+        t_start = all_t(k - 1);
+      else
+        t_start = t(1);
+      endif
+      t_end = all_t(k);
+      reg = find (t >= t_start & t <= t_end);
+      if (is_up(k))
+        [pk, rel] = max (x(reg));
+        os_val(k) = max (0, 100 * (pk - levels(1)) / span);
+      else
+        [pk, rel] = min (x(reg));
+        os_val(k) = max (0, 100 * (levels(2) - pk) / span);
+      endif
     else
-      t_end = t(end);
-    endif
-    reg = find (t >= t_start & t <= t_end);
-    if (is_up(k))
-      [pk, rel] = max (x(reg));
-      os_val(k) = max (0, 100 * (pk - levels(2)) / span);
-    else
-      [pk, rel] = min (x(reg));
-      os_val(k) = max (0, 100 * (levels(1) - pk) / span);
+      t_start = all_t(k);
+      if (k < numel (all_t))
+        t_end = all_t(k + 1);
+      else
+        t_end = t(end);
+      endif
+      reg = find (t >= t_start & t <= t_end);
+      if (is_up(k))
+        [pk, rel] = max (x(reg));
+        os_val(k) = max (0, 100 * (pk - levels(2)) / span);
+      else
+        [pk, rel] = min (x(reg));
+        os_val(k) = max (0, 100 * (levels(1) - pk) / span);
+      endif
     endif
     oslev_val(k) = pk;
     osinst_val(k) = t(reg(rel));

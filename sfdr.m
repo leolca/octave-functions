@@ -18,6 +18,9 @@
 ## @deftypefnx {Function File} {@var{r} =} sfdr (@var{x}, @var{fs})
 ## @deftypefnx {Function File} {@var{r} =} sfdr (@var{x}, @var{fs}, @var{msd})
 ## @deftypefnx {Function File} {@var{r} =} sfdr (@var{pxx}, @var{f}, "psd")
+## @deftypefnx {Function File} {@var{r} =} sfdr (@var{pxx}, @var{f}, @var{msd}, "psd")
+## @deftypefnx {Function File} {@var{r} =} sfdr (@var{sxx}, @var{f}, "power")
+## @deftypefnx {Function File} {@var{r} =} sfdr (@var{sxx}, @var{f}, @var{msd}, "power")
 ## @deftypefnx {Function File} {[@var{r}, @var{spur}, @var{frq}] =} sfdr (@dots{})
 ## @deftypefnx {Function File} {} sfdr (@dots{})
 ##
@@ -44,7 +47,7 @@
 
 function [r, spur_db, frq] = sfdr (x, varargin)
 
-  if (nargin < 1 || nargin > 3)
+  if (nargin < 1 || nargin > 4)
     print_usage ();
   endif
 
@@ -52,18 +55,34 @@ function [r, spur_db, frq] = sfdr (x, varargin)
     error ("sfdr: X must be a non-empty real vector");
   endif
 
-  is_psd = (nargin >= 2 && ischar (varargin{end}));
+  is_psd = false;
+  is_power = false;
   fs = 1;
   msd = 0;
 
-  if (is_psd)
-    if (! strcmpi (varargin{end}, "psd") || nargin != 3)
-      error ("sfdr: expected sfdr (pxx, f, 'psd')");
+  if (nargin >= 2 && ischar (varargin{end}))
+    fmt = lower (varargin{end});
+    args = varargin(1:(end - 1));
+    if (strcmp (fmt, "psd"))
+      is_psd = true;
+    elseif (strcmp (fmt, "power"))
+      is_power = true;
+    else
+      error ("sfdr: unsupported format '%s'", varargin{end});
+    endif
+    if (numel (args) < 1 || numel (args) > 2)
+      error ("sfdr: expected sfdr (pxx/sxx, f, [msd], '%s')", fmt);
     endif
     pxx = x(:);
-    f = varargin{1}(:);
+    f = args{1}(:);
     if (numel (pxx) != numel (f) || any (pxx < 0))
-      error ("sfdr: PXX and F must be matching non-negative real vectors");
+      error ("sfdr: PXX/SXX and F must be matching non-negative real vectors");
+    endif
+    if (numel (args) == 2)
+      msd = args{2};
+      if (! isscalar (msd) || ! isreal (msd) || msd < 0)
+        error ("sfdr: MSD must be a non-negative real scalar");
+      endif
     endif
   else
     if (nargin >= 2)
@@ -77,6 +96,8 @@ function [r, spur_db, frq] = sfdr (x, varargin)
       if (! isscalar (msd) || ! isreal (msd) || msd < 0)
         error ("sfdr: MSD must be a non-negative real scalar");
       endif
+    elseif (nargin > 3)
+      print_usage ();
     endif
     x = x(:);
     N = length (x);
@@ -86,6 +107,11 @@ function [r, spur_db, frq] = sfdr (x, varargin)
 
   df = median (diff (f));
   half_bw = 6 * df;
+  if (is_power)
+    pow_spec = pxx;
+  else
+    pow_spec = pxx * df;
+  endif
 
   ## Locate fundamental peak (excluding DC).
   dc_mask = (f <= half_bw);
@@ -98,7 +124,7 @@ function [r, spur_db, frq] = sfdr (x, varargin)
   spur_mask = ! dc_mask & ! fund_mask;
 
   ## Integrate power over mainlobe around fundamental and strongest spur.
-  p_fund = sum (pxx(fund_mask)) * df;
+  p_fund = sum (pow_spec(fund_mask));
 
   pxx_spur = pxx;
   pxx_spur(! spur_mask) = 0;
@@ -106,7 +132,7 @@ function [r, spur_db, frq] = sfdr (x, varargin)
   f_spur = f(idx_spur);
 
   spur_lobe = spur_mask & (abs (f - f_spur) <= half_bw);
-  p_spur = sum (pxx(spur_lobe)) * df;
+  p_spur = sum (pow_spec(spur_lobe));
 
   r_val = 10 * log10 (p_fund / p_spur);
   spur_val = 10 * log10 (p_spur);
@@ -163,3 +189,13 @@ endfunction
 %! [r, ~, frq] = sfdr (pxx, f, "psd");
 %! assert (r, 20, 0.5);
 %! assert (frq, 300, 2);
+
+%!test
+%! ## Power spectrum input form.
+%! f = (0:500)';
+%! sxx = 1e-6 * ones (size (f));
+%! sxx(101) = 1.0;
+%! sxx(251) = 0.01;
+%! [r, ~, frq] = sfdr (sxx, f, 20, "power");
+%! assert (r, 20, 0.5);
+%! assert (frq, 250, 2);

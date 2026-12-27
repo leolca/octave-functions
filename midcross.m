@@ -26,7 +26,8 @@
 ##
 ## Optional @var{fs} specifies the sample rate in Hz, or @var{t} specifies
 ## a vector of sample instants.  Optional Name-Value pairs include
-## @qcode{"StateLevels"} (@code{[@var{low}, @var{high}]}) and
+## @qcode{"MidPercentReferenceLevel"} (default 50),
+## @qcode{"StateLevels"} (@code{[@var{low}, @var{high}]}), and
 ## @qcode{"Tolerance"} (default 2).
 ##
 ## With no output arguments, the waveform and crossings are plotted.
@@ -47,14 +48,15 @@ function [c, midlev] = midcross (x, varargin)
     print_usage ();
   endif
 
-  if (! isnumeric (x) || ! isreal (x) || ! isvector (x) || isempty (x))
+  if ((! isnumeric (x) && ! islogical (x)) || ! isreal (x) || ! isvector (x) || isempty (x))
     error ("midcross: X must be a non-empty real vector");
   endif
 
-  x = x(:);
+  x = double (x(:));
   N = length (x);
   t = (0:(N - 1))';
   levels = [];
+  mid_pct = 50;
 
   idx = 1;
   if (numel (varargin) >= 1 && isnumeric (varargin{1}))
@@ -79,6 +81,11 @@ function [c, midlev] = midcross (x, varargin)
     pname = lower (varargin{idx});
     pval = varargin{idx + 1};
     switch (pname)
+      case {"midpercentreferencelevel", "midreferencelevel"}
+        if (! isscalar (pval) || ! isreal (pval) || pval <= 0 || pval >= 100)
+          error ("midcross: MidPercentReferenceLevel must be in (0, 100)");
+        endif
+        mid_pct = pval;
       case "statelevels"
         if (! isnumeric (pval) || numel (pval) != 2 || pval(1) >= pval(2))
           error ("midcross: StateLevels must be [low, high] with low < high");
@@ -98,7 +105,7 @@ function [c, midlev] = midcross (x, varargin)
     levels = statelevels (x);
   endif
 
-  mid = mean (levels);
+  mid = levels(1) + (mid_pct / 100) * (levels(2) - levels(1));
   xc = x - mid;
   cross_idx = find ((xc(1:(end - 1)) < 0 & xc(2:end) >= 0) ...
                     | (xc(1:(end - 1)) > 0 & xc(2:end) <= 0));

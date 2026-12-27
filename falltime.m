@@ -45,11 +45,11 @@ function [f, lt, ut, ll, ul] = falltime (x, varargin)
     print_usage ();
   endif
 
-  if (! isnumeric (x) || ! isreal (x) || ! isvector (x) || isempty (x))
+  if ((! isnumeric (x) && ! islogical (x)) || ! isreal (x) || ! isvector (x) || isempty (x))
     error ("falltime: X must be a non-empty real vector");
   endif
 
-  x = x(:);
+  x = double (x(:));
   N = length (x);
   t = (0:(N - 1))';
   levels = [];

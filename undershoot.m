@@ -26,7 +26,10 @@
 ##
 ## Optional outputs @var{uslev} and @var{usinst} return the undershoot
 ## extremum amplitude and time instant for each transition.  Name-Value pairs:
-## @qcode{"StateLevels"} and @qcode{"Tolerance"}.
+## @qcode{"Region"} (@qcode{"preshoot"} or @qcode{"postshoot"}),
+## @qcode{"SeekFactor"} (default 0.5), @qcode{"PercentReferenceLevels"}
+## (default @code{[10, 50, 90]}), @qcode{"StateLevels"}, and
+## @qcode{"Tolerance"}.
 ##
 ## Example:
 ## @example
@@ -43,14 +46,17 @@ function [us, uslev, usinst] = undershoot (x, varargin)
     print_usage ();
   endif
 
-  if (! isnumeric (x) || ! isreal (x) || ! isvector (x) || isempty (x))
+  if ((! isnumeric (x) && ! islogical (x)) || ! isreal (x) || ! isvector (x) || isempty (x))
     error ("undershoot: X must be a non-empty real vector");
   endif
 
-  x = x(:);
+  x = double (x(:));
   N = length (x);
   t = (0:(N - 1))';
   levels = [];
+  region = "preshoot";
+  seek_factor = 0.5;
+  pct_refs = [10, 50, 90];
 
   idx = 1;
   if (numel (varargin) >= 1 && isnumeric (varargin{1}))
@@ -75,6 +81,22 @@ function [us, uslev, usinst] = undershoot (x, varargin)
     pname = lower (varargin{idx});
     pval = varargin{idx + 1};
     switch (pname)
+      case "region"
+        region = lower (pval);
+        if (! any (strcmp (region, {"postshoot", "preshoot", "posttransition", "pretransition"})))
+          error ("undershoot: Region must be 'postshoot' or 'preshoot'");
+        endif
+      case "seekfactor"
+        if (! isscalar (pval) || ! isreal (pval) || pval < 0 || pval > 1)
+          error ("undershoot: SeekFactor must be in [0, 1]");
+        endif
+        seek_factor = pval;
+      case "percentreferencelevels"
+        if (! isnumeric (pval) || ! isreal (pval) || numel (pval) != 3 ...
+            || any (pval < 0) || any (pval > 100) || any (diff (pval) <= 0))
+          error ("undershoot: PercentReferenceLevels must be an increasing 3-element vector in [0, 100]");
+        endif
+        pct_refs = pval(:).';
       case "statelevels"
         if (! isnumeric (pval) || numel (pval) != 2 || pval(1) >= pval(2))
           error ("undershoot: StateLevels must be [low, high] with low < high");
@@ -95,7 +117,7 @@ function [us, uslev, usinst] = undershoot (x, varargin)
   endif
 
   span = levels(2) - levels(1);
-  mid = mean (levels);
+  mid = levels(1) + (pct_refs(2) / 100) * span;
 
   xm = x - mid;
   up_m = find (xm(1:(end - 1)) < 0 & xm(2:end) >= 0);
@@ -111,19 +133,36 @@ function [us, uslev, usinst] = undershoot (x, varargin)
   usinst_val = zeros (numel (all_t), 1);
 
   for k = 1:numel (all_t)
-    if (k > 1)
-      t_prev = all_t(k - 1);
+    if (any (strcmp (region, {"postshoot", "posttransition"})))
+      t_start = all_t(k);
+      if (k < numel (all_t))
+        t_end = all_t(k + 1);
+      else
+        t_end = t(end);
+      endif
+      reg = find (t >= t_start & t <= t_end);
+      if (is_up(k))
+        [pk, rel] = min (x(reg));
+        us_val(k) = max (0, 100 * (levels(2) - pk) / span);
+      else
+        [pk, rel] = max (x(reg));
+        us_val(k) = max (0, 100 * (pk - levels(1)) / span);
+      endif
     else
-      t_prev = t(1);
-    endif
-    t_curr = all_t(k);
-    reg = find (t >= t_prev & t <= t_curr);
-    if (is_up(k))
-      [pk, rel] = min (x(reg));
-      us_val(k) = max (0, 100 * (levels(1) - pk) / span);
-    else
-      [pk, rel] = max (x(reg));
-      us_val(k) = max (0, 100 * (pk - levels(2)) / span);
+      if (k > 1)
+        t_prev = all_t(k - 1);
+      else
+        t_prev = t(1);
+      endif
+      t_curr = all_t(k);
+      reg = find (t >= t_prev & t <= t_curr);
+      if (is_up(k))
+        [pk, rel] = min (x(reg));
+        us_val(k) = max (0, 100 * (levels(1) - pk) / span);
+      else
+        [pk, rel] = max (x(reg));
+        us_val(k) = max (0, 100 * (pk - levels(2)) / span);
+      endif
     endif
     uslev_val(k) = pk;
     usinst_val(k) = t(reg(rel));
