@@ -17,12 +17,19 @@
 ## @deftypefn  {Function File} {@var{S} =} pmusic (@var{x}, @var{p})
 ## @deftypefnx {Function File} {[@var{S}, @var{w}] =} pmusic (@var{x}, @var{p}, @var{nfft})
 ## @deftypefnx {Function File} {[@var{S}, @var{f}] =} pmusic (@var{x}, @var{p}, @var{nfft}, @var{fs})
+## @deftypefnx {Function File} {[@var{S}, @var{f}] =} pmusic (@var{x}, @var{p}, @var{nfft}, @var{fs}, @var{nwin}, @var{noverlap})
+## @deftypefnx {Function File} {[@dots{}] =} pmusic (@var{R}, @var{p}, @dots{}, "corr")
 ## @deftypefnx {Function File} {[@dots{}] =} pmusic (@dots{}, @var{range})
 ## @deftypefnx {Function File} {} pmusic (@dots{})
 ##
 ## Estimate the pseudospectrum @var{S} of signal @var{x} using the MUSIC
 ## (Multiple Signal Classification) subspace algorithm with signal subspace
 ## dimension @var{p}.
+##
+## Optional @var{nwin} and @var{noverlap} specify the segment length (or
+## window) and overlap for averaging the correlation matrix across segments.
+## When @qcode{"corr"} is specified, the first argument is treated directly
+## as a square correlation matrix @var{R}.
 ##
 ## @var{nfft} defaults to @code{256}.  @var{range} may be @qcode{"half"} /
 ## @qcode{"onesided"} (default for real @var{x}) or @qcode{"whole"} /
@@ -43,7 +50,7 @@
 
 function [S_out, w_out] = pmusic (x, p, varargin)
 
-  if (nargin < 2 || nargin > 5)
+  if (nargin < 2 || nargin > 7)
     print_usage ();
   endif
 
@@ -56,13 +63,21 @@ function [S_out, w_out] = pmusic (x, p, varargin)
 
   nfft = 256;
   fs = [];
+  nwin = [];
+  noverlap = [];
   range = "";
+  is_corr = false;
   num_args = {};
 
   for k = 1:numel (varargin)
     arg = varargin{k};
     if (ischar (arg))
-      range = lower (arg);
+      s = lower (arg);
+      if (strcmp (s, "corr"))
+        is_corr = true;
+      else
+        range = s;
+      endif
     else
       num_args{end + 1} = arg;
     endif
@@ -76,6 +91,12 @@ function [S_out, w_out] = pmusic (x, p, varargin)
     if (! isscalar (fs) || ! isreal (fs) || fs <= 0)
       error ("pmusic: FS must be a positive real scalar");
     endif
+  endif
+  if (numel (num_args) >= 3 && ! isempty (num_args{3}))
+    nwin = num_args{3};
+  endif
+  if (numel (num_args) >= 4 && ! isempty (num_args{4}))
+    noverlap = num_args{4};
   endif
 
   if (isempty (range))
@@ -92,15 +113,47 @@ function [S_out, w_out] = pmusic (x, p, varargin)
     error ("pmusic: invalid RANGE '%s'", range);
   endif
 
-  if (isvector (x))
+  if (is_corr)
+    if (! ismatrix (x) || rows (x) != columns (x))
+      error ("pmusic: correlation matrix R must be square");
+    endif
+    R = x;
+    m = rows (R);
+    if (p >= m)
+      error ("pmusic: P must be less than matrix order");
+    endif
+  elseif (isvector (x))
     x = x(:);
     N = length (x);
-    m = max (p + 2, min (floor (N / 2), 2 * p + 4));
-    if (m >= N)
-      error ("pmusic: signal too short for subspace order P");
+    if (! isempty (nwin))
+      if (isscalar (nwin))
+        wlen = nwin;
+        win = ones (wlen, 1);
+      else
+        win = nwin(:);
+        wlen = length (win);
+      endif
+      if (isempty (noverlap))
+        noverlap = wlen - 1;
+      endif
+      hop = wlen - noverlap;
+      n_segs = floor ((N - wlen) / hop) + 1;
+      R = zeros (wlen, wlen);
+      for s_i = 1:n_segs
+        idx0 = (s_i - 1) * hop + 1;
+        seg = x(idx0:(idx0 + wlen - 1)) .* win;
+        R += seg * seg';
+      endfor
+      R /= n_segs;
+      m = wlen;
+    else
+      m = max (p + 2, min (floor (N / 2), 2 * p + 4));
+      if (m >= N)
+        error ("pmusic: signal too short for subspace order P");
+      endif
+      X = corrmtx (x, m - 1, "modified");
+      R = X' * X;
     endif
-    X = corrmtx (x, m - 1, "modified");
-    R = X' * X;
   else
     R = x' * x;
     m = rows (R);
@@ -165,3 +218,16 @@ endfunction
 %! [S, f] = pmusic (x, 2, 512, fs);
 %! [~, idx] = max (S);
 %! assert (f(idx), 150, 3);
+
+%!test
+%! ## Correlation matrix ("corr") and nwin/noverlap forms.
+%! fs = 1000;
+%! t = (0:127)' / fs;
+%! x = cos (2 * pi * 150 * t);
+%! [S1, f1] = pmusic (x, 2, 512, fs, 16, 15);
+%! [~, i1] = max (S1);
+%! assert (f1(i1), 150, 3);
+%! X = corrmtx (x, 10, "modified");
+%! [S2, f2] = pmusic (X' * X, 2, 512, fs, "corr");
+%! [~, i2] = max (S2);
+%! assert (f2(i2), 150, 3);

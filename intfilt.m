@@ -104,10 +104,6 @@ function b = intfilt (l, p, arg3)
         amp = [amp, 0, 0];
       endif
     endfor
-    if (freq(end) < 1)
-      freq = [freq, 1];
-      amp = [amp, 0];
-    endif
     b = firls (ord, freq, amp);
   endif
 
@@ -131,6 +127,9 @@ endfunction
 %! assert (b, fliplr (b), 1e-10);
 
 %!test
-%! ## Linear (n = 1) Lagrange interpolation is triangular [1/L ... 1 ... 1/L].
+%! ## Odd upsampling factor l = 7 matches MATLAB.
+%! b = intfilt (7, 2, 0.5);
+%! assert (length (b), 27);
+%! assert (b(1:7), [-0.0347 -0.0653 -0.0868 -0.0948 -0.0850 -0.0542 0], 1e-4);
 %! b = intfilt (4, 1, "Lagrange");
 %! assert (b, [0.25 0.5 0.75 1 0.75 0.5 0.25], 1e-12);

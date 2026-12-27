@@ -15,15 +15,15 @@
 
 ## -*- texinfo -*-
 ## @deftypefn  {Function File} {[@var{b}, @var{a}] =} latc2tf (@var{k})
-## @deftypefnx {Function File} {[@var{b}, @var{a}] =} latc2tf (@var{k}, "allpole")
-## @deftypefnx {Function File} {[@var{b}, @var{a}] =} latc2tf (@var{k}, "allpass")
+## @deftypefnx {Function File} {[@var{b}, @var{a}] =} latc2tf (@var{k}, @var{option})
 ## @deftypefnx {Function File} {[@var{b}, @var{a}] =} latc2tf (@var{k}, @var{v})
 ##
 ## Convert lattice or lattice-ladder filter coefficients (@var{k}, @var{v})
 ## to direct-form transfer function coefficients (@var{b}, @var{a}).
 ##
 ## @itemize @bullet
-## @item @code{latc2tf (@var{k})}: FIR lattice, @var{b} = @code{rc2poly (@var{k})}, @var{a} = 1.
+## @item @code{latc2tf (@var{k})} or @code{latc2tf (@var{k}, "fir")} or @code{latc2tf (@var{k}, "min")}: FIR lattice, @var{b} = @code{rc2poly (@var{k})}, @var{a} = 1.
+## @item @code{latc2tf (@var{k}, "max")}: maximum-phase FIR lattice, @var{b} = @code{fliplr (conj (rc2poly (@var{k})))}, @var{a} = 1.
 ## @item @code{latc2tf (@var{k}, "allpole")}: all-pole IIR lattice, @var{b} = 1, @var{a} = @code{rc2poly (@var{k})}.
 ## @item @code{latc2tf (@var{k}, "allpass")}: allpass IIR lattice, @var{a} = @code{rc2poly (@var{k})}, @var{b} = @code{fliplr (conj (@var{a}))}.
 ## @item @code{latc2tf (@var{k}, @var{v})}: IIR lattice-ladder with ladder coefficients @var{v}.
@@ -60,10 +60,18 @@ function [b, a] = latc2tf (k, v = [])
 
   if (ischar (v))
     opt = lower (v);
-    a = rc2poly (k);
-    if (strcmp (opt, "allpole"))
+    p = rc2poly (k);
+    if (any (strcmp (opt, {"fir", "min"})))
+      b = p;
+      a = 1;
+    elseif (strcmp (opt, "max"))
+      b = fliplr (conj (p));
+      a = 1;
+    elseif (strcmp (opt, "allpole"))
       b = 1;
+      a = p;
     elseif (strcmp (opt, "allpass"))
+      a = p;
       b = fliplr (conj (a));
     else
       error ("latc2tf: unknown option '%s'", v);
@@ -112,7 +120,12 @@ endfunction
 %! assert (a, a0, 1e-10);
 
 %!test
-%! ## Allpass lattice produces allpass transfer function.
+%! ## Allpass and FIR min/max lattice options.
 %! k = [0.3; -0.4; 0.2];
 %! [b, a] = latc2tf (k, "allpass");
 %! assert (isallpass (b, a));
+%! [b_min, a_min] = latc2tf (k, "min");
+%! [b_max, a_max] = latc2tf (k, "max");
+%! assert (a_min, 1);
+%! assert (a_max, 1);
+%! assert (b_max, fliplr (b_min), 1e-12);

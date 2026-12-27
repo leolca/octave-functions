@@ -19,7 +19,9 @@
 ##
 ## Estimate autoregressive (AR) model parameters @var{a} of order @var{p}
 ## from signal @var{x} using the modified covariance method (minimizing
-## the sum of forward and backward prediction errors).
+## the sum of forward and backward prediction errors).  If @var{x} is a
+## matrix, each column is modeled independently and @var{a} has one row
+## per column.
 ##
 ## Optional output @var{e} is the estimated white noise input variance.
 ##
@@ -39,34 +41,42 @@ function [a, e] = armcov (x, p)
     print_usage ();
   endif
 
-  if (! isnumeric (x) || ! isvector (x) || isempty (x))
-    error ("armcov: X must be a non-empty numeric vector");
+  if (! isnumeric (x) || isempty (x))
+    error ("armcov: X must be a non-empty numeric vector or matrix");
   endif
   if (! isscalar (p) || ! isreal (p) || p < 1 || p != fix (p))
     error ("armcov: P must be a positive integer");
   endif
 
-  x = x(:);
-  N = length (x);
+  if (isvector (x))
+    x = x(:);
+  endif
+  [N, M] = size (x);
   if (p >= N)
-    error ("armcov: P must be less than length (X)");
+    error ("armcov: P must be less than number of rows in X");
   endif
 
-  Xf = zeros (N - p, p);
-  Xb = zeros (N - p, p);
-  for col = 1:p
-    Xf(:, col) = x((p + 1 - col):(N - col));
-    Xb(:, col) = conj (x((col + 1):(N - p + col)));
-  endfor
-  yf = x((p + 1):N);
-  yb = conj (x(1:(N - p)));
+  a = zeros (M, p + 1);
+  e = zeros (M, 1);
 
-  X_comb = [Xf; Xb];
-  y_comb = [yf; yb];
-  a_tail = -X_comb \ y_comb;
-  a = [1; a_tail].';
-  err = y_comb + X_comb * a_tail;
-  e = sum (abs (err) .^ 2) / (2 * (N - p));
+  for m = 1:M
+    xm = x(:, m);
+    Xf = zeros (N - p, p);
+    Xb = zeros (N - p, p);
+    for col = 1:p
+      Xf(:, col) = xm((p + 1 - col):(N - col));
+      Xb(:, col) = conj (xm((col + 1):(N - p + col)));
+    endfor
+    yf = xm((p + 1):N);
+    yb = conj (xm(1:(N - p)));
+
+    X_comb = [Xf; Xb];
+    y_comb = [yf; yb];
+    a_tail = -X_comb \ y_comb;
+    a(m, :) = [1; a_tail].';
+    err = y_comb + X_comb * a_tail;
+    e(m) = sum (abs (err) .^ 2) / (2 * (N - p));
+  endfor
 
 endfunction
 
@@ -88,3 +98,12 @@ endfunction
 %! [a, e] = armcov (x, 2);
 %! assert (a, a0, 0.1);
 %! assert (e, 1, 0.15);
+
+%!test
+%! ## Matrix input operates columnwise.
+%! x = randn (100, 1);
+%! [a1, e1] = armcov (x, 2);
+%! [a, e] = armcov ([x, 2 * x], 2);
+%! assert (size (a), [2, 3]);
+%! assert (a, [a1; a1], 1e-10);
+%! assert (e, [e1; 4 * e1], 1e-10);

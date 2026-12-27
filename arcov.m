@@ -19,7 +19,8 @@
 ##
 ## Estimate autoregressive (AR) model parameters @var{a} of order @var{p}
 ## from signal @var{x} using the covariance method (minimizing forward
-## prediction error).
+## prediction error).  If @var{x} is a matrix, each column is modeled
+## independently and @var{a} has one row per column.
 ##
 ## Optional output @var{e} is the estimated white noise input variance.
 ##
@@ -39,29 +40,37 @@ function [a, e] = arcov (x, p)
     print_usage ();
   endif
 
-  if (! isnumeric (x) || ! isvector (x) || isempty (x))
-    error ("arcov: X must be a non-empty numeric vector");
+  if (! isnumeric (x) || isempty (x))
+    error ("arcov: X must be a non-empty numeric vector or matrix");
   endif
   if (! isscalar (p) || ! isreal (p) || p < 1 || p != fix (p))
     error ("arcov: P must be a positive integer");
   endif
 
-  x = x(:);
-  N = length (x);
+  if (isvector (x))
+    x = x(:);
+  endif
+  [N, M] = size (x);
   if (p >= N)
-    error ("arcov: P must be less than length (X)");
+    error ("arcov: P must be less than number of rows in X");
   endif
 
-  Xf = zeros (N - p, p);
-  for col = 1:p
-    Xf(:, col) = x((p + 1 - col):(N - col));
-  endfor
-  yf = x((p + 1):N);
+  a = zeros (M, p + 1);
+  e = zeros (M, 1);
 
-  a_tail = -Xf \ yf;
-  a = [1; a_tail].';
-  ef = yf + Xf * a_tail;
-  e = sum (abs (ef) .^ 2) / (N - p);
+  for m = 1:M
+    xm = x(:, m);
+    Xf = zeros (N - p, p);
+    for col = 1:p
+      Xf(:, col) = xm((p + 1 - col):(N - col));
+    endfor
+    yf = xm((p + 1):N);
+
+    a_tail = -Xf \ yf;
+    a(m, :) = [1; a_tail].';
+    ef = yf + Xf * a_tail;
+    e(m) = sum (abs (ef) .^ 2) / (N - p);
+  endfor
 
 endfunction
 
@@ -82,3 +91,12 @@ endfunction
 %! [a, e] = arcov (x, 2);
 %! assert (a, a0, 1e-10);
 %! assert (e, 0, 1e-12);
+
+%!test
+%! ## Matrix input operates columnwise.
+%! a0 = [1, -0.7, 0.25];
+%! x = impz (1, a0, 30);
+%! [a, e] = arcov ([x, x], 2);
+%! assert (size (a), [2, 3]);
+%! assert (a, [a0; a0], 1e-10);
+%! assert (e, [0; 0], 1e-12);

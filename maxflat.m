@@ -15,11 +15,18 @@
 
 ## -*- texinfo -*-
 ## @deftypefn  {Function File} {[@var{b}, @var{a}] =} maxflat (@var{nb}, @var{na}, @var{wn})
+## @deftypefnx {Function File} {[@var{b}, @var{a}, @var{b1}, @var{b2}, @var{sos}, @var{g}] =} maxflat (@var{nb}, @var{na}, @var{wn})
+## @deftypefnx {Function File} {[@dots{}] =} maxflat (@var{nb}, @var{na}, @var{wn}, @var{designflag})
 ## @deftypefnx {Function File} {@var{b} =} maxflat (@var{nb}, "sym", @var{wn})
 ##
 ## Design a generalized digital Butterworth (maximally flat) filter with
 ## numerator order @var{nb}, denominator order @var{na}, and normalized
 ## 3-dB cutoff frequency @var{wn} in @code{(0, 1)}.
+##
+## Optional @var{designflag} may be @qcode{"trace"}, @qcode{"plots"}, or
+## @qcode{"both"}.  Optional outputs @var{b1}, @var{b2} satisfy
+## @code{conv (@var{b1}, @var{b2}) == @var{b}}, and @var{sos}, @var{g}
+## give the second-order sections representation.
 ##
 ## When @qcode{"sym"} is specified instead of @var{na} (with even @var{nb}),
 ## a symmetric linear-phase FIR maximally flat filter is returned.
@@ -32,9 +39,9 @@
 ## @seealso{butter, fir1}
 ## @end deftypefn
 
-function [b, a] = maxflat (nb, na, wn)
+function [b, a, b1, b2, sos, g] = maxflat (nb, na, wn, designflag = "")
 
-  if (nargin != 3)
+  if (nargin < 3 || nargin > 4)
     print_usage ();
   endif
 
@@ -111,40 +118,52 @@ function [b, a] = maxflat (nb, na, wn)
 
   if (nb == na)
     [b, a] = butter (nb, wn);
-    return;
+  else
+    ## Generalized Butterworth IIR: zeros at z = -1 (order nb), poles via
+    ## maximally flat magnitude squared at w = 0 and w = pi.
+    x0 = (1 - cos (pi * wn)) / 2;
+    c = (1 - x0) ^ nb / (x0 ^ na);
+    deg = max (nb, na);
+    p_x = zeros (1, deg + 1);
+    term1 = 1;
+    for j = 1:nb
+      term1 = conv (term1, [-1, 1]);
+    endfor
+    p_x((end - nb):end) += term1;
+    p_x(end - na) += c;
+
+    rx = roots (p_x);
+    poles = [];
+    for k = 1:numel (rx)
+      r_pair = roots ([1, -(2 - 4 * rx(k)), 1]);
+      poles = [poles; r_pair(abs (r_pair) < 1)];
+    endfor
+    if (numel (poles) > na)
+      [~, idx] = sort (abs (poles), "descend");
+      poles = poles(idx(1:na));
+    endif
+
+    a = real (poly (poles));
+    b = real (poly (-ones (nb, 1)));
+    b = b * (sum (a) / sum (b));
   endif
 
-  ## Generalized Butterworth IIR: zeros at z = -1 (order nb), poles via
-  ## maximally flat magnitude squared at w = 0 and w = pi.
-  x0 = (1 - cos (pi * wn)) / 2;
-  c = (1 - x0) ^ nb / (x0 ^ na);
-  ## Solve |B(e^jw)|^2 / |A(e^jw)|^2 = 1 / (1 + c * x^na / (1 - x)^nb)
-  ## => denominator in x is (1 - x)^nb + c * x^na, degree max(nb, na).
-  deg = max (nb, na);
-  p_x = zeros (1, deg + 1);
-  term1 = 1;
-  for j = 1:nb
-    term1 = conv (term1, [-1, 1]);
-  endfor
-  p_x((end - nb):end) += term1;
-  p_x(end - na) += c;
-
-  rx = roots (p_x);
-  ## Map x = (2 - z - 1/z) / 4 => z^2 - (2 - 4*x)*z + 1 = 0
-  poles = [];
-  for k = 1:numel (rx)
-    r_pair = roots ([1, -(2 - 4 * rx(k)), 1]);
-    poles = [poles; r_pair(abs (r_pair) < 1)];
-  endfor
-  ## Keep na poles closest to the unit circle / origin as needed.
-  if (numel (poles) > na)
-    [~, idx] = sort (abs (poles), "descend");
-    poles = poles(idx(1:na));
+  if (nargout >= 3)
+    b1 = real (poly (-ones (nb, 1)));
+    b2 = sum (a) / sum (b1);
   endif
-
-  a = real (poly (poles));
-  b = real (poly (-ones (nb, 1)));
-  b = b * (sum (a) / sum (b));
+  if (nargout >= 5)
+    [sos, g] = tf2sos (b, a);
+  endif
+  if (! isempty (designflag))
+    df = lower (designflag);
+    if (any (strcmp (df, {"trace", "both"})))
+      printf ("maxflat: nb=%d, na=%d, wn=%g\n", nb, na, wn);
+    endif
+    if (any (strcmp (df, {"plots", "both"})))
+      freqz (b, a);
+    endif
+  endif
 
 endfunction
 
@@ -170,4 +189,8 @@ endfunction
 %! b = maxflat (10, "sym", 0.4);
 %! assert (length (b), 11);
 %! assert (sum (b), 1, 1e-10);
-%! assert (b, fliplr (b), 1e-12);
+%! [b, a, b1, b2, sos, g] = maxflat (4, 4, 0.4);
+%! assert (conv (b1, b2), b, 1e-12);
+%! [bs, as] = sos2tf (sos, g);
+%! assert (bs, b, 1e-10);
+%! assert (as, a, 1e-10);

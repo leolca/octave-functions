@@ -64,34 +64,34 @@ function [b, a] = yulewalk (n, f, m)
   psd_full = [mag_half .^ 2; flipud(mag_half(2:(end - 1)) .^ 2)];
   r = real (ifft (psd_full));
 
-  ## Solve modified Yule-Walker equations for denominator a (order n).
-  ## R_mod * a(2:end) = -r(n+2 : 2*n+1)
+  ## Solve overdetermined modified Yule-Walker equations for denominator a.
+  K = min (3 * n, floor (nfft / 4));
   if (n == 1)
     a = [1, -r(3) / r(2)];
   else
-    col = r((n + 1):(2 * n));
+    col = r((n + 1):(n + K));
     row = flipud (r(2:(n + 1)));
     R_mat = toeplitz (col, row);
-    rhs = -r((n + 2):(2 * n + 1));
+    rhs = -r((n + 2):(n + K + 1));
     a_tail = R_mat \ rhs;
     a = [1; a_tail].';
   endif
   a = polystab (a);
 
-  ## Compute numerator spectrum |B(w)|^2 = |D(w)|^2 * |A(w)|^2 and
-  ## perform minimum-phase spectral factorization via cepstrum.
+  ## Spectral factorization of numerator autocorrelation r_b = ifft(|D|^2 |A|^2).
   A_fft = fft (a, nfft);
   B2_spec = psd_full .* (abs (A_fft(:)) .^ 2);
-  floor_val = max (1e-12, 1e-4 * max (B2_spec));
-  log_B2 = 0.5 * log (max (B2_spec, floor_val));
-  cep = real (ifft (log_B2));
-  ## Causal minimum-phase cepstrum window.
-  cep_min = zeros (nfft, 1);
-  cep_min(1) = cep(1);
-  cep_min(2:(nfft / 2)) = 2 * cep(2:(nfft / 2));
-  cep_min(nfft / 2 + 1) = cep(nfft / 2 + 1);
-  b_full = real (ifft (exp (fft (cep_min))));
-  b = b_full(1:(n + 1)).';
+  rb = real (ifft (B2_spec));
+  rb_n = rb(1:(n + 1)).';
+  P = [fliplr(conj (rb_n(2:end))), rb_n(1), rb_n(2:end)];
+  rp = roots (P);
+  r_in = rp(abs (rp) <= 1 + 1e-6);
+  if (numel (r_in) > n)
+    [~, idx_s] = sort (abs (r_in));
+    r_in = r_in(idx_s(1:n));
+  endif
+  b = real (poly (r_in));
+  b = b * sqrt (max (0, rb_n(1)) / sum (b .^ 2));
 
 endfunction
 
